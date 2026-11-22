@@ -1,0 +1,570 @@
+.pilot-workspace {
+  display: grid;
+  gap: 18px;
+}
+
+.pilot-overview {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 29%);
+  align-items: stretch;
+  overflow: hidden;
+  isolation: isolate;
+  gap: 20px;
+  padding: clamp(20px, 3vw, 38px);
+  border: 1px solid #29534f;
+  border-radius: 16px;
+  background: radial-gradient(ellipse at 97% 10%, #24695b, transparent 57%), #102e2e;
+  color: #fff;
+}
+
+.pilot-overview::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 36%;
+  background: repeating-linear-gradient(142deg, transparent 0 29px, #b6e6d41a 30px 31px);
+  content: '';
+  pointer-events: none;
+}
+
+.pilot-intro {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 11px;
+  min-width: 0;
+}
+
+.pilot-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b9e6d6;
+}
+
+.pilot-kicker svg,
+.pilot-map svg {
+  width: 16px;
+  height: 16px;
+}
+
+.pilot-intro h1 {
+  font-size: clamp(31px, 4.6vw, 64px);
+  letter-spacing: -.055em;
+  line-height: 1.02;
+}
+
+.pilot-intro p {
+  max-width: 440px;
+  margin: 0 0 7px;
+  color: #e2f1eb;
+}
+
+.pilot-overview .primary {
+  border-color: #afebce;
+  background: #afebce;
+  color: #10392f;
+}
+
+.pilot-overview .primary:hover {
+  border-color: #d2f7e4;
+  background: #d2f7e4;
+  color: #10392f;
+}
+
+.pilot-overview .pilot-all-deals {
+  border-color: #9cbeb3;
+  background: transparent;
+  color: #fff;
+}
+
+.pilot-overview .pilot-all-deals:hover {
+  background: #ffffff20;
+}
+
+.pilot-overview :focus-visible {
+  outline-color: #c5fce2;
+}
+
+.pilot-overview-stats {
+  display: grid;
+  grid-template-rows: repeat(3, 1fr);
+  gap: 0;
+  padding: 3px 17px;
+  border: 1px solid #b6e6d455;
+  border-radius: 12px;
+  background: #102e2e80;
+}
+
+.pilot-overview-stats div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 0;
+}
+
+.pilot-overview-stats div + div {
+  border-top: 1px solid #b6e6d455;
+}
+
+.pilot-overview-stats strong {
+  color: #d4f8e8;
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pilot-overview-stats span {
+  color: #e2f1eb;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.pilot-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 12px 15px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--white);
+}
+
+.pilot-toolbar .field {
+  flex: 0 1 168px;
+}
+
+.pilot-toolbar p {
+  margin: 0 0 8px auto;
+}
+
+.pilot-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  gap: 18px;
+}
+
+.pilot-split .panel,
+.pilot-inspector {
+  margin: 0;
+  min-width: 0;
+}
+
+.pilot-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.pilot-panel-head p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.refresh-error {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.comp-editor {
+  margin: 12px 0;
+  padding: 10px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.pilot-inspector:focus {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+
+.pilot-analysis .pilot-evidence-summary {
+  margin-bottom: 5px;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.pilot-panel-head h2,
+#dialog-title {
+  overflow-wrap: anywhere;
+}
+
+.pilot-map {
+  position: relative;
+  isolation: isolate;
+  height: 314px;
+  overflow: hidden;
+  border: 1px solid #c3d8d1;
+  border-radius: 10px;
+  background:
+    radial-gradient(ellipse at 18% 100%, #bcddd0 0, transparent 64%),
+    radial-gradient(ellipse at 88% 0, #e1eee7 0, transparent 66%),
+    #ecf4f0;
+}
+
+.pilot-map::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, #8eaa9c3c 1px, transparent 1px),
+    linear-gradient(to bottom, #8eaa9c3c 1px, transparent 1px);
+  background-size: 12.5% 16.6667%;
+  content: '';
+  pointer-events: none;
+}
+
+.pilot-map-north {
+  position: absolute;
+  top: 11px;
+  left: 11px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border: 1px solid #c8ddd4;
+  border-radius: 6px;
+  background: #f7fcfa;
+  color: #265145;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.pilot-map-axis {
+  position: absolute;
+  inset: auto 10px 6px;
+  display: flex;
+  justify-content: space-between;
+  color: #376154;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.pilot-map-city,
+.pilot-map-landmark {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: #446854;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pilot-map-landmark {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #355248;
+  letter-spacing: 0;
+}
+
+.pilot-pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  transform: translate(-50%, -50%);
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #126d56;
+  box-shadow: 0 2px 6px #163b3352;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.pilot-pin.gurgaon {
+  background: #294e72;
+}
+
+.pilot-pin:hover,
+.pilot-pin[aria-pressed='true'] {
+  z-index: 1;
+  box-shadow: 0 0 0 3px #f2fcf7, 0 0 0 5px #315e53;
+}
+
+.pilot-map-selection {
+  margin: 8px 0 0;
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pilot-map-selection a,
+.pilot-reference a {
+  color: var(--green);
+  font-weight: 650;
+}
+
+.pilot-rank-list {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  max-height: 343px;
+  overflow: auto;
+  padding: 4px;
+  scrollbar-width: thin;
+}
+
+.pilot-rank-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 16px;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 74px;
+  padding: 9px;
+  border: 1px solid #d7e2ea;
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+}
+
+.pilot-rank-row:hover {
+  border-color: #80ae9e;
+}
+
+.pilot-rank-row[aria-pressed='true'] {
+  border-color: #4c9380;
+  background: #eff8f3;
+}
+
+.pilot-rank-row svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.pilot-rank-score {
+  display: grid;
+  align-content: center;
+  gap: 0;
+  min-height: 48px;
+  border: 1px solid #cde4d8;
+  border-radius: 8px;
+  background: #e6f4ec;
+  color: #1b604e;
+  font-size: 20px;
+  font-weight: 750;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pilot-rank-score-denominator {
+  font-size: 10px;
+}
+
+.pilot-rank-summary {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.pilot-rank-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.pilot-evidence-tag {
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #e5edf5;
+  color: #354e6a;
+}
+
+.pilot-inspector {
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--white);
+  box-shadow: var(--shadow);
+}
+
+.pilot-inspector .pilot-panel-head h2 {
+  font-size: clamp(17px, 2.5vw, 23px);
+}
+
+.pilot-figures {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
+
+.pilot-figures .metric {
+  background: #f8fbfa;
+  box-shadow: none;
+}
+
+.pilot-figures .metric-value {
+  font-size: clamp(15px, 2vw, 24px);
+}
+
+.pilot-analysis-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pilot-analysis {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+
+.pilot-analysis h3,
+.pilot-reference h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.pilot-analysis p,
+.pilot-reference p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pilot-reference {
+  display: grid;
+  gap: 10px;
+}
+
+.pilot-reference .pilot-source-note {
+  color: #465c75;
+  font-size: 12px;
+}
+
+.pilot-drivers {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.pilot-driver {
+  display: grid;
+  grid-template-columns: minmax(105px, 1fr) minmax(40px, 80px) 38px;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pilot-driver meter {
+  width: 100%;
+  height: 11px;
+}
+
+.pilot-driver meter::-webkit-meter-optimum-value {
+  background: #21826a;
+}
+
+.pilot-flags {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: #5d4726;
+  font-size: 12px;
+}
+
+.pilot-method {
+  padding-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pilot-method summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.pilot-method ul {
+  padding-left: 20px;
+}
+
+@media (max-width: 1110px) {
+  .pilot-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pilot-rank-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 690px) {
+  .pilot-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pilot-overview-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: auto;
+    padding: 0;
+  }
+
+  .pilot-overview-stats div {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 7px;
+  }
+
+  .pilot-overview-stats div + div {
+    border-top: 0;
+    border-left: 1px solid #b6e6d455;
+  }
+
+  .pilot-toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pilot-split .pilot-map {
+    height: 248px;
+  }
+
+  .pilot-analysis-grid,
+  .pilot-rank-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pilot-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pilot-panel-head {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button,
+  .nav a,
+  .pilot-rank-row,
+  .pilot-pin {
+    transition: background-color .16s, border-color .16s, box-shadow .16s;
+  }
+}

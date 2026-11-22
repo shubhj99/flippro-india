@@ -11,7 +11,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend.database import DEFAULT_DATABASE, ROOT, setup_database
 from backend.models import Base
-from backend.routers import deals, economics, matches, pipeline, underwriting
+from backend.pilot_data import seed_pilot
+from backend.routers import deals, economics, matches, pilot, pipeline, underwriting
 from backend.seed_data import REGISTRY_RECORDS, seed
 from backend.services.rera_adapter import RegistryAdapter, SimulatedRegistry
 
@@ -22,17 +23,24 @@ FRONTEND = ROOT / 'frontend'
 def create_app(database_url: str | None = None, registry: RegistryAdapter | None = None):
     @asynccontextmanager
     async def lifespan(application):
-        engine, session_factory = setup_database(database_url or os.getenv('DATABASE_URL') or DEFAULT_DATABASE)
+        engine = None
         try:
-            Base.metadata.create_all(engine)
-            with session_factory() as session:
-                seed(session)
+            try:
+                engine, session_factory = setup_database(database_url or os.getenv('DATABASE_URL') or DEFAULT_DATABASE)
+                Base.metadata.create_all(engine)
+                with session_factory() as session:
+                    seed(session)
+                    seed_pilot(session)
+            except Exception as exc:
+                logger.error('FlipPro startup failed error_type=%s', type(exc).__name__)
+                raise RuntimeError('FlipPro startup failed. Check the configured database.') from None
             application.state.session_factory = session_factory
             application.state.registry = registry if registry is not None else SimulatedRegistry(REGISTRY_RECORDS)
             logger.info('FlipPro database initialized')
             yield
         finally:
-            engine.dispose()
+            if engine is not None:
+                engine.dispose()
 
     application = FastAPI(title='FlipPro India', version='1.0.0', lifespan=lifespan, docs_url=None, redoc_url=None)
 
@@ -49,8 +57,8 @@ def create_app(database_url: str | None = None, registry: RegistryAdapter | None
         else:
             try:
                 response = await call_next(request)
-            except Exception:
-                logger.exception('Request failed request_id=%s method=%s', request_id, request.method)
+            except Exception as exc:
+                logger.error('Request failed request_id=%s method=%s error_type=%s', request_id, request.method, type(exc).__name__)
                 response = JSONResponse(status_code=500, content={'detail': 'The request could not be completed.', 'request_id': request_id})
         response.headers['X-Request-ID'] = request_id
         response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -64,14 +72,15 @@ def create_app(database_url: str | None = None, registry: RegistryAdapter | None
 
     @application.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError):
-        detail = [{'loc': entry['loc'], 'msg': entry['msg'], 'type': entry['type']} for entry in error.errors()]
+        detail = [{'loc': [*entry['loc'][:-1], 'field'] if entry['type'] == 'extra_forbidden' else entry['loc'],
+                   'msg': entry['msg'], 'type': entry['type']} for entry in error.errors()]
         return JSONResponse(status_code=422, content={'detail': detail, 'request_id': request.state.request_id})
 
     @application.get('/', include_in_schema=False)
     def home():
         return FileResponse(FRONTEND / 'index.html')
 
-    for module in (deals, underwriting, matches, pipeline, economics):
+    for module in (deals, underwriting, matches, pipeline, economics, pilot):
         application.include_router(module.router)
     application.mount('/assets', StaticFiles(directory=FRONTEND), name='assets')
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1', '[::1]'], www_redirect=False)
@@ -84,4 +93,4 @@ app = create_app()
 if __name__ == '__main__':
     import uvicorn
 
-    uvicorn.run(app, host='127.0.0.1', port=8000)
+    uvicorn.run(app, host='127.0.0.1', port=8000, access_log=False)

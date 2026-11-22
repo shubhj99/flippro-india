@@ -59,18 +59,24 @@ PIPELINE = (
 
 
 def seed(session):
-    version = 'initial-market-fixtures-v1'
+    seed_once(session, 'initial-market-fixtures-v1', _insert_fixtures)
+
+
+def seed_once(session, version, insert_fixtures):
     if session.get(SeedRun, version):
         return
     try:
         session.add(SeedRun(version=version))
         session.flush()
-        _insert_fixtures(session)
+        insert_fixtures(session)
         session.commit()
     except IntegrityError:
         session.rollback()
         if not session.get(SeedRun, version):
             raise
+    except Exception:
+        session.rollback()
+        raise
 
 
 def _insert_fixtures(session):

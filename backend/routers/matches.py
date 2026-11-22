@@ -6,6 +6,7 @@ from backend.models import Deal, MicroMarket
 from backend.routers.common import Cursor, PageSize, market_data, page, wire
 from backend.routers.deals import deal_data
 from backend.schemas import City, Persona, UnderwritingInput
+from backend.services.deal_state import active_deals
 from backend.services.scoring import fit, score
 
 router = APIRouter(prefix='/api', tags=['market intelligence'])
@@ -13,7 +14,7 @@ router = APIRouter(prefix='/api', tags=['market intelligence'])
 
 @router.get('/matches')
 def get_matches(db: DB, persona: Persona = Persona.value, city: City | None = None, offset: Cursor = 0, limit: PageSize = 50):
-    query = select(Deal)
+    query = select(Deal).where(active_deals())
     if city:
         query = query.join(Deal.market).where(MicroMarket.city == city)
     ranked = []

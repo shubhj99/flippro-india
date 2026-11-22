@@ -1,4 +1,7 @@
+import {pilotCityLabel, pilotReferenceBlock, renderPilot} from './pilot.js';
+
 const routes = {
+  pilot: 'Delhi–Gurgaon pilot',
   deals: 'Deal screener', underwriting: 'Underwriting', matches: 'Market intelligence',
   pipeline: 'Deal room', economics: 'Platform economics',
 };
@@ -11,15 +14,35 @@ const main = document.querySelector('main');
 const dialog = document.querySelector('#dialog');
 const modalContent = document.querySelector('#dialog-content');
 const state = {
-  route: 'deals', unit: 'auto', filters: {city: '', asset: '', search: '', sort: 'score'}, persona: 'value_flipper',
+  route: 'pilot', unit: 'auto', filters: {city: '', asset: '', search: '', sort: 'score', inventory: 'active'}, persona: 'value_flipper',
   matchCity: '', partnerCategory: '', deals: [], markets: [], scenarios: [], pipeline: [], partners: [],
   under: {dealId: null, inputs: null, result: null, sensitivity: null}, economics: {},
+  pilot: {items: [], city: '', source: '', sort: 'score', selectedId: null},
 };
 let revision = 0;
 let controller;
 let toastTimer;
 let controlCount = 0;
+let dossierRequest = 0;
 const charts = [];
+const preferenceKey = 'flippro-view-preferences';
+
+function readViewPreferences() {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(preferenceKey) ?? '{}');
+    if (['auto', 'lakh', 'rupee'].includes(stored.unit)) state.unit = stored.unit;
+    if (['', 'Delhi', 'Gurugram'].includes(stored.city)) state.pilot.city = stored.city;
+    if (['', 'pilot', 'sample', 'user'].includes(stored.source)) state.pilot.source = stored.source;
+    if (['score', 'margin', 'entry'].includes(stored.sort)) state.pilot.sort = stored.sort;
+    if (Number.isSafeInteger(stored.selectedId) && stored.selectedId > 0) state.pilot.selectedId = stored.selectedId;
+  } catch { /* Storage may be disabled or contain an older format. */ }
+}
+
+function storeViewPreferences() {
+  const {city, source, sort, selectedId} = state.pilot;
+  try { sessionStorage.setItem(preferenceKey, JSON.stringify({city, source, sort, selectedId, unit: state.unit})); }
+  catch { /* In-memory preferences still work. */ }
+}
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -52,10 +75,19 @@ const qty = value => displayOrDash(value, number => indian.format(number));
 const signed = value => Number(value) < 0 ? 'negative' : Number(value) > 0 ? 'positive' : '';
 
 async function api(path, {method = 'GET', body, signal} = {}) {
-  const response = await fetch(`/api/${path}`, {
-    method, signal, headers: body === undefined ? {} : {'Content-Type': 'application/json'},
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  const deadline = AbortSignal.timeout(12000);
+  let response;
+  try {
+    response = await fetch(`/api/${path}`, {
+      method, signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      headers: body === undefined ? {} : {'Content-Type': 'application/json'},
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    if (error.name === 'TimeoutError') throw new Error('The server took too long to respond. Try again when it is reachable.');
+    if (error.name === 'AbortError') throw error;
+    throw new Error('Could not reach the workspace. Check the local server and retry.');
+  }
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const detail = data.detail;
@@ -74,8 +106,12 @@ async function allItems(path, signal, cursor = 'after') {
   do {
     const joiner = path.includes('?') ? '&' : '?';
     const data = await api(`${path}${joiner}${cursor}=${next}&limit=100`, {signal});
+    const continuation = data[`next_${cursor}`];
+    if (continuation !== null && (!Number.isSafeInteger(continuation) || continuation <= next)) {
+      throw new Error('The server returned an invalid page cursor. Retry the request.');
+    }
     rows.push(...data.items);
-    next = data[`next_${cursor}`];
+    next = continuation;
   } while (next !== null);
   return rows;
 }
@@ -144,15 +180,23 @@ function presentDialog(title, body) {
 }
 function runForm(form, submit) {
   const message = el('div', {class: 'form-message', role: 'alert'});
+  let pending = false;
   form.append(message);
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (pending) return;
+    pending = true;
     const clicked = event.submitter;
     if (clicked) clicked.disabled = true;
+    form.setAttribute('aria-busy', 'true');
     message.textContent = '';
     try { await submit(new FormData(form)); }
     catch (error) { message.textContent = error.message; }
-    finally { if (clicked) clicked.disabled = false; }
+    finally {
+      form.removeAttribute('aria-busy');
+      if (clicked) clicked.disabled = false;
+      pending = false;
+    }
   });
   return form;
 }
@@ -182,15 +226,17 @@ function linkToDeal(deal) {
 const cityChoices = () => [...new Set(state.markets.map(market => market.city))].sort().map(city => [city, city]);
 const assetChoices = [['residential', 'Residential'], ['commercial', 'Commercial']];
 const viewAsset = asset => assetChoices.find(([value]) => value === asset)?.[1] ?? asset;
+const evidenceLabel = value => ({sample: 'Sample data', published_reference: 'Published reference', user_entered: 'User entered', planning_assumption: 'Planning assumption'})[value] ?? 'Source pending';
 
 function dealRows(deals) {
-  return deals.map(deal => [el('div', {}, linkToDeal(deal), el('div', {class: 'subtle'}, deal.market.city, ' · ', deal.market.name)),
+  return deals.map(deal => [el('div', {}, linkToDeal(deal), el('div', {class: 'subtle'}, deal.market.city, ' · ', deal.market.name,
+    ' · ', evidenceLabel(deal.provenance), deal.archived ? ' · Archived' : '')),
     viewAsset(deal.asset_type), registryPill(deal.rera_audit), inr(deal.terms.agreement_price),
     el('span', {class: signed(deal.indicative_irr)}, pct(deal.indicative_irr)), pill(deal.score.composite, deal.score.composite >= 68 ? 'green' : '')]);
 }
 
 function renderDeals() {
-  const deals = state.deals;
+  const deals = state.deals.filter(deal => !deal.archived);
   const prices = deals.reduce((sum, deal) => sum + Number(deal.terms.agreement_price), 0);
   const ranks = [...deals].sort((a, b) => b.score.composite - a.score.composite || a.id - b.id);
   const cityTotals = Object.entries(deals.reduce((groups, deal) => {
@@ -201,20 +247,23 @@ function renderDeals() {
   const list = el('div');
   const refreshTable = () => {
     const filters = state.filters;
-    let filtered = deals.filter(deal => (!filters.city || filters.city === deal.market.city) &&
+    let filtered = state.deals.filter(deal => (filters.inventory === 'all' || deal.archived === (filters.inventory === 'archived')) &&
+      (!filters.city || filters.city === deal.market.city) &&
       (!filters.asset || filters.asset === deal.asset_type) &&
-      `${deal.name} ${deal.market.city} ${deal.market.name}`.toLowerCase().includes(filters.search.toLowerCase().trim()));
+      `${deal.name} ${deal.market.city} ${pilotCityLabel(deal.market.city)} ${deal.market.name}`.toLowerCase().includes(filters.search.toLowerCase().trim()));
     if (filters.sort === 'score') filtered = [...filtered].sort((a, b) => b.score.composite - a.score.composite || a.id - b.id);
     if (filters.sort === 'price') filtered = [...filtered].sort((a, b) => a.terms.agreement_price - b.terms.agreement_price || a.id - b.id);
     if (filters.sort === 'irr') filtered = [...filtered].sort((a, b) => (b.indicative_irr ?? -Infinity) - (a.indicative_irr ?? -Infinity) || a.id - b.id);
     list.replaceChildren(el('p', {class: 'subtle', role: 'status'}, `${filtered.length} ${filtered.length === 1 ? 'opportunity' : 'opportunities'}`),
-      table(['Opportunity', 'Asset class', 'RERA audit', numberCol('Asking price'), numberCol('Equity IRR'), numberCol('Score')], dealRows(filtered), 'Deal opportunities'));
+      table(['Opportunity', 'Asset class', 'RERA audit', numberCol('Modeled entry'), numberCol('Equity IRR'), numberCol('Score')], dealRows(filtered), 'Deal opportunities'));
     icons();
   };
   const filters = el('div', {class: 'filters'},
     field('search', 'Search deals', {type: 'search', value: state.filters.search, oninput: event => { state.filters.search = event.target.value; refreshTable(); }}),
     filterSelect('City', [['', 'All cities'], ...cityChoices()], state.filters.city, value => { state.filters.city = value; refreshTable(); }),
     filterSelect('Asset class', [['', 'All asset classes'], ...assetChoices], state.filters.asset, value => { state.filters.asset = value; refreshTable(); }),
+    filterSelect('Inventory', [['active', 'Active'], ['archived', 'Archived'], ['all', 'All inventory']], state.filters.inventory,
+      value => { state.filters.inventory = value; refreshTable(); }),
     filterSelect('Sort by', [['score', 'Composite score'], ['irr', 'Highest IRR'], ['price', 'Lowest price']], state.filters.sort,
       value => { state.filters.sort = value; refreshTable(); }));
   refreshTable();
@@ -223,12 +272,12 @@ function renderDeals() {
       el('p', {}, 'Screen Indian real estate opportunities by pricing, liquidity and execution risk.')),
       button('Add deal', newDeal, {primary: true, glyph: 'plus'})),
     el('div', {class: 'grid metrics'}, metric('Opportunities', qty(deals.length), 'Deals in the screener', 'layers-3'),
-      metric('Aggregate asking value', inr(prices), 'Across all listed deals', 'indian-rupee'),
+      metric('Aggregate entry value', inr(prices), 'Across all modeled deals', 'indian-rupee'),
       metric('Cities covered', qty(new Set(deals.map(deal => deal.market.city)).size), 'Tier 1 and Tier 2', 'map-pin'),
       metric('Sample RERA matches', qty(deals.filter(deal => deal.rera_audit?.status === 'matched').length), 'Simulated registry records', 'shield-check')),
     el('div', {class: 'grid two'},
-      panel('Asking value by city', 'Six largest city exposures by total asking value', cityTotals.length ? chart('Asking value by city', cityTotals.map(row => row[0]),
-        [{label: 'Asking value', data: cityTotals.map(row => row[1]), backgroundColor: '#147962', borderRadius: 5, maxBarThickness: 44}],
+      panel('Entry value by city', 'Six largest exposures by modeled entry value', cityTotals.length ? chart('Entry value by city', cityTotals.map(row => row[0]),
+        [{label: 'Entry value', data: cityTotals.map(row => row[1]), backgroundColor: '#147962', borderRadius: 5, maxBarThickness: 44}],
         {format: inr, fallback: table(['City', numberCol('Asking value')], cityTotals.map(([city, total]) => [city, inr(total)]), 'City exposure data')}) : empty('Deal exposure will appear when there are opportunities.')),
       panel('Highest-scoring opportunities', 'Composite score out of 100', ranks.length ? el('ul', {class: 'rank-list'}, ranks.slice(0, 4).map(deal =>
         el('li', {}, el('div', {}, linkToDeal(deal), el('small', {}, `${deal.market.city} · ${deal.market.name}`)), pill(deal.score.composite, 'green')))) : empty('No deals to rank.'))),
@@ -236,7 +285,13 @@ function renderDeals() {
 }
 
 async function showDeal(dealId) {
-  await api(`deals/${dealId}`).then(renderDealDialog, error => presentDialog('Deal dossier', empty(error.message, 'alert')));
+  const current = ++dossierRequest;
+  try {
+    const deal = await api(`deals/${dealId}`);
+    if (current === dossierRequest) renderDealDialog(deal);
+  } catch (error) {
+    if (current === dossierRequest) presentDialog('Deal dossier', empty(error.message, 'alert'));
+  }
 }
 
 function renderDealDialog(deal) {
@@ -259,46 +314,170 @@ function renderDealDialog(deal) {
     finally { verify.disabled = false; }
   }, {glyph: 'shield-check', small: true});
   presentDialog(deal.name, el('div', {},
-    el('p', {class: 'muted'}, `${deal.market.name}, ${deal.market.city} · ${viewAsset(deal.asset_type)} · ${qty(deal.terms.area_sqft)} sq ft`,
-      deal.source === 'sample' ? ' · Sample deal' : ''),
-    el('div', {class: 'actions form-actions'}, button('Underwrite deal', () => loadDealUnderwriting(deal), {primary: true, glyph: 'calculator'}),
-      button('Add to deal room', () => pipelineDialog(null, deal), {glyph: 'plus'}), button('Print dossier', () => window.print(), {glyph: 'printer'})),
-    el('div', {class: 'grid metrics form-actions'}, metric('Asking price', inr(deal.terms.agreement_price)), metric('Expected exit', inr(deal.terms.exit_price)),
+    el('p', {class: 'muted'}, `${deal.market.name}, ${deal.market.city} · ${viewAsset(deal.asset_type)} · ${qty(deal.terms.area_sqft)} sq ft`),
+    el('div', {class: 'actions form-actions'}, pill(evidenceLabel(deal.provenance)), pill(`${evidenceLabel(deal.terms_basis)} terms`),
+      deal.archived && pill('Archived', 'warn')),
+    el('div', {class: 'actions form-actions'}, !deal.archived && [
+      button('Underwrite deal', () => loadDealUnderwriting(deal), {primary: true, glyph: 'calculator'}),
+      button('Add to deal room', () => pipelineDialog(null, deal), {glyph: 'plus'}),
+      button('Edit deal', () => editDeal(deal), {glyph: 'pencil'}),
+    ], button(deal.archived ? 'Restore deal' : 'Archive deal', () => archiveDialog(deal), {glyph: 'archive'}),
+    button('Print dossier', () => window.print(), {glyph: 'printer'})),
+    el('div', {class: 'grid metrics form-actions'}, metric('Modeled entry', inr(deal.terms.agreement_price)), metric('Modeled exit', inr(deal.terms.exit_price)),
       metric('Annualized equity IRR', pct(deal.indicative_irr)), metric('Composite score', qty(deal.score.composite))),
-    panel('Comparable transactions', 'Recent recorded prices in the sample market',
-      table(['Comparable', numberCol('Area (sq ft)'), numberCol('Sale price'), numberCol('Price / sq ft'), numberCol('Months ago')],
-        deal.comps.map(comp => [comp.name, qty(comp.area_sqft), inr(comp.sale_price), inr(comp.price_sqft), comp.months_ago]), 'Comparable properties')),
+    deal.pilot_reference && panel('Pilot evidence', null, pilotReferenceBlock(el, deal.pilot_reference)),
+    panel('Comparable transactions', deal.source === 'sample' ? 'Sample transaction data' : 'Entered comparable sales',
+      table(['Comparable', numberCol('Area (sq ft)'), numberCol('Sale price'), numberCol('Price / sq ft'), 'Age and source'],
+        deal.comps.map(comp => [comp.name, qty(comp.area_sqft), inr(comp.sale_price), inr(comp.price_sqft),
+          `${comp.months_ago} mo · ${evidenceLabel(comp.provenance)}${comp.recent ? '' : ' · Excluded from scoring'}`]), 'Comparable properties')),
     panel('RERA audit', 'Simulated registry · reference ' + (deal.rera_number ?? 'unavailable'), auditSlot, verify),
     panel('Score breakdown', 'Four equally weighted components',
       el('ul', {class: 'audit-list'}, [['RERA', 'rera'], ['Comparables', 'comparables'], ['Liquidity', 'liquidity'], ['Exit spread', 'spread']].map(([label, key]) =>
         el('li', {}, label, pill(deal.score[key])))))));
 }
 
-function newDeal() {
+function newDeal({pilot = false} = {}) {
+  const markets = pilot ? state.markets.filter(market => ['Delhi', 'Gurugram'].includes(market.city)) : state.markets;
+  const defaultMarket = pilot
+    ? state.pilot.items.find(item => item.id === state.pilot.selectedId)?.market_id
+    : null;
   const fields = el('div', {class: 'form-grid'},
     field('name', 'Deal name', {type: 'text', maxlength: 100, required: true}),
-    field('market', 'Micromarket', {options: state.markets.map(m => [m.id, `${m.city} · ${m.name}`]), required: true}),
+    field('market', 'Micromarket', {options: markets.map(m => [m.id, `${pilotCityLabel(m.city)} · ${m.name}`]), value: defaultMarket, required: true}),
     field('asset', 'Asset class', {options: assetChoices}),
     field('rera', 'RERA number', {type: 'text', minlength: 3, maxlength: 64, pattern: '[A-Za-z0-9\\x2F\\x2D]+'}),
     field('price', 'Agreement price (₹)', {min: '.01', max: 1e12, step: '.01', required: true}),
     field('circle', 'Circle-rate value (₹)', {min: '.01', max: 1e12, step: '.01', required: true}),
     field('exit', 'Expected exit price (₹)', {min: '.01', max: 1e12, step: '.01', required: true}),
     field('area', 'Area (sq ft)', {min: '.01', max: 1e12, step: '.01', required: true}));
-  const form = el('form', {}, fields, el('div', {class: 'form-actions'}, button('Create deal', null, {primary: true, submit: true})));
+  const evidence = pilot && el('div', {class: 'grid form-actions'},
+    el('div', {class: 'form-grid'},
+      field('possession', 'Possession assumption', {options: [['ready_oc_received', 'Ready · OC received'], ['under_construction', 'Under construction / OC pending']]}),
+      field('hold', 'Hold (months)', {required: true, min: 1, max: 120, step: 1, value: 24})),
+    field('thesis', 'Why might it flip?', {type: 'textarea', rows: 2, maxlength: 400, required: true}),
+    field('diligence', 'What should be verified?', {type: 'textarea', rows: 2, maxlength: 300, required: true}),
+    field('source_url', 'Public source link (optional, omit query or fragment)', {type: 'url', maxlength: 2048}),
+    el('details', {class: 'form-block'}, el('summary', {}, 'Financing, rent and work costs'),
+      el('div', {class: 'form-grid'},
+        field('ltv', 'Loan LTV (%)', {min: 0, max: 89.99, step: '.01', value: 45}),
+        field('rent', 'Monthly rent (₹)', {min: 0, max: 1e12, step: '.01', value: 0}),
+        field('maintenance', 'Monthly maintenance (₹)', {min: 0, max: 1e12, step: '.01', value: 0}),
+        field('renovation', 'Renovation budget (₹)', {min: 0, max: 1e12, step: '.01', value: 0}))),
+    el('details', {class: 'form-block'}, el('summary', {}, 'Add a comparable sale (optional)'),
+      el('div', {class: 'form-grid'},
+        field('comp_name', 'Comparable name', {type: 'text', maxlength: 100}),
+        field('comp_price', 'Comparable sale price (₹)', {min: 1, max: 1e12, step: 1}),
+        field('comp_area', 'Comparable area (sq ft)', {min: 1, max: 1e7, step: 1}),
+        field('comp_age', 'Comparable age (months)', {min: 0, max: 120, step: 1}))));
+  const form = el('form', {}, fields, evidence,
+    el('div', {class: 'form-actions'}, button(pilot ? 'Add to pilot' : 'Create deal', null, {primary: true, submit: true})));
   runForm(form, async values => {
-    const market = state.markets.find(item => item.id === Number(values.get('market')));
-    const result = await api('deals', {method: 'POST', body: {
+    const market = markets.find(item => item.id === Number(values.get('market')));
+    if (!market) throw new Error('Choose a micromarket.');
+    const payload = {
       name: values.get('name'), asset_type: values.get('asset'), micromarket_id: market.id,
       rera_number: values.get('rera') || null,
       terms: {city: market.city, agreement_price: values.get('price'), circle_rate_value: values.get('circle'),
         exit_price: values.get('exit'), area_sqft: values.get('area')},
-    }});
-    notify('Deal created.');
-    renderDealDialog(result);
+    };
+    if (pilot) {
+      Object.assign(payload.terms, {holding_months: Number(values.get('hold')), construction_status: values.get('possession'),
+        ltv_pct: (Number(values.get('ltv') || '45') / 100).toFixed(4), monthly_rent: values.get('rent') || '0',
+        monthly_maintenance: values.get('maintenance') || '0', capital_renovation_cost: values.get('renovation') || '0'});
+      payload.pilot_evidence = {thesis: values.get('thesis'), diligence: values.get('diligence'), source_url: values.get('source_url') || null};
+      const comp = ['comp_name', 'comp_price', 'comp_area', 'comp_age'].map(name => values.get(name).trim());
+      if (comp.some(Boolean)) {
+        if (!comp.every(Boolean)) throw new Error('Complete the comparable name, price, area and age.');
+        payload.comps = [{name: comp[0], sale_price: Number(comp[1]), area_sqft: Number(comp[2]), months_ago: Number(comp[3])}];
+      }
+    }
+    const result = await api('deals', {method: 'POST', body: payload});
+    notify(pilot ? 'Property added to the pilot.' : 'Deal created.');
+    if (pilot) {
+      state.pilot.selectedId = result.id;
+      if (state.pilot.city && state.pilot.city !== market.city) state.pilot.city = market.city;
+      if (state.pilot.source && state.pilot.source !== 'user') state.pilot.source = '';
+      if (dialog.open) dialog.close();
+    } else renderDealDialog(result);
     refresh();
   });
-  presentDialog('Add deal', form);
+  presentDialog(pilot ? 'Add pilot property' : 'Add deal', form);
 }
+
+function comparableEditor(comp, index) {
+  return el('fieldset', {class: 'form-grid comp-editor'}, el('legend', {}, comp ? `Comparable ${index + 1}` : 'New comparable'),
+    field(`comp-name-${index}`, 'Comparable name', {type: 'text', maxlength: 100, value: comp?.name}),
+    field(`comp-price-${index}`, 'Sale price (₹)', {min: 1, max: 1e12, step: 1, value: comp?.sale_price}),
+    field(`comp-area-${index}`, 'Comparable area (sq ft)', {min: 1, max: 1e7, step: 1, value: comp?.area_sqft}),
+    field(`comp-age-${index}`, 'Age (months)', {min: 0, max: 120, step: 1, value: comp?.months_ago}));
+}
+
+function editDeal(deal) {
+  const terms = deal.terms;
+  const comps = deal.provenance === 'sample' ? [] : [...deal.comps, null];
+  const advanced = el('details', {class: 'form-block'}, el('summary', {}, 'Buyer, financing and costs'),
+    el('div', {class: 'form-grid'},
+      field('buyer_profile', 'Buyer profile', {options: buyerProfiles, value: terms.buyer_profile}),
+      field('construction_status', 'Construction status', {options: constructionStatuses, value: terms.construction_status}),
+      field('seller_residency', 'Seller residency', {options: sellerResidencies, value: terms.seller_residency}),
+      modelFields(financeFields, terms), ['Noida', 'Lucknow'].includes(terms.city) && el('label', {class: 'checkbox'},
+        el('input', {type: 'checkbox', name: 'up_authority_surcharge', checked: terms.up_authority_surcharge}), 'Apply UP authority surcharge')));
+  const form = el('form', {},
+    el('div', {class: 'form-grid'}, field('name', 'Deal name', {type: 'text', maxlength: 100, required: true, value: deal.name}),
+      modelFields(coreFields, terms)),
+    advanced,
+    deal.provenance !== 'sample' && el('details', {class: 'form-block'}, el('summary', {}, 'Comparable sales'),
+      el('p', {class: 'subtle'}, 'Sales older than 12 months stay in the dossier. The score uses recent transactions.'),
+      comps.map(comparableEditor)),
+    el('div', {class: 'actions form-actions'}, button('Save changes', null, {primary: true, submit: true}),
+      button('Back to dossier', () => renderDealDialog(deal))));
+  runForm(form, async values => {
+    const changes = [];
+    comps.forEach((comp, index) => {
+      const [name, price, area, age] = ['name', 'price', 'area', 'age'].map(key => values.get(`comp-${key}-${index}`).trim());
+      if (!comp && ![name, price, area, age].some(Boolean)) return;
+      if (![name, price, area, age].every(Boolean)) throw new Error('Complete the name, price, area and age for each comparable.');
+      const updated = {name, sale_price: Number(price), area_sqft: Number(area), months_ago: Number(age)};
+      if (!comp || updated.name !== comp.name || updated.sale_price !== Number(comp.sale_price)
+        || updated.area_sqft !== comp.area_sqft || updated.months_ago !== comp.months_ago) {
+        changes.push(comp ? {...updated, id: comp.id} : updated);
+      }
+    });
+    const nextTerms = {...terms, ...valuesOf(values, [...coreFields, ...financeFields]),
+      buyer_profile: values.get('buyer_profile'), construction_status: values.get('construction_status'),
+      seller_residency: values.get('seller_residency'), up_authority_surcharge: values.has('up_authority_surcharge')};
+    if (nextTerms.seller_residency !== 'nri') nextTerms.lower_deduction_rate = null;
+    const updated = await api(`deals/${deal.id}`, {method: 'PATCH', body: {
+      revision: deal.revision, name: values.get('name'), terms: nextTerms,
+      ...(changes.length ? {comps: changes} : {}),
+    }});
+    renderDealDialog(updated);
+    notify('Deal saved. Rankings use the updated inputs.');
+    refresh();
+  });
+  presentDialog('Edit deal', form);
+}
+
+function archiveDialog(deal) {
+  const action = deal.archived ? 'Restore deal' : 'Archive deal';
+  const form = el('form', {}, el('p', {}, deal.archived
+    ? 'Restore this property to active inventory and rankings.'
+    : 'Archive this property from active rankings. Its dossier, scenarios and pipeline history remain available.'),
+  el('div', {class: 'actions form-actions'}, button(action, null, {primary: true, submit: true}),
+    button('Back to dossier', () => renderDealDialog(deal))));
+  runForm(form, async () => {
+    if (deal.archived) await api(`deals/${deal.id}/restore`, {method: 'POST'});
+    else await api(`deals/${deal.id}`, {method: 'DELETE'});
+    dialog.close();
+    notify(deal.archived ? 'Deal restored.' : 'Deal archived.');
+    refresh();
+  });
+  presentDialog(action, form);
+}
+
+const buyerProfiles = [['male', 'Male'], ['female', 'Female sole owner'], ['joint', 'Joint'], ['corporate', 'Corporate']];
+const constructionStatuses = [['ready_oc_received', 'Ready · OC received'], ['under_construction', 'Under construction']];
+const sellerResidencies = [['resident', 'Resident'], ['nri', 'Non-resident (NRI)']];
 
 const financeFields = [
   ['ltv_pct', 'Flip loan LTV (%)', .60, 'rate', 89.9999],
@@ -341,15 +520,22 @@ function valuesOf(formData, specs) {
     return [name, type === 'integer' ? Number(value) : value];
   }));
 }
-function setUnderwriting(inputs, dealId) {
-  state.under = {inputs: {...inputs}, dealId, result: null, sensitivity: null};
+function setUnderwriting(inputs, dealId, dealRevision = null) {
+  state.under = {inputs: {...inputs}, dealId, dealRevision, result: null, sensitivity: null};
 }
 function loadDealUnderwriting(deal) {
-  setUnderwriting(deal.terms, deal.id);
+  setUnderwriting(deal.terms, deal.id, deal.revision);
   if (dialog.open) dialog.close();
   if (location.hash === '#underwriting') refresh();
   else location.hash = '#underwriting';
 }
+function scenarioStatus(comparison) {
+  if (!comparison) return 'Snapshot status unavailable';
+  const status = {changed: 'Uses an earlier deal revision', archived: 'Linked deal archived',
+    legacy_untracked: 'Source revision unavailable', current: 'Current deal revision', unlinked: 'Standalone case'};
+  return `${status[comparison.deal_status]}${comparison.model_changed ? ' · model version changed' : ''}`;
+}
+
 function renderUnderwriting() {
   const draft = state.under;
   const inputs = draft.inputs ?? state.deals[0]?.terms ?? {};
@@ -368,13 +554,13 @@ function renderUnderwriting() {
     authority.disabled = !['Noida', 'Lucknow'].includes(city.querySelector('select').value);
     if (authority.disabled) authority.checked = false;
   };
-  const residency = field('seller_residency', 'Seller residency', {options: [['resident', 'Resident'], ['nri', 'Non-resident (NRI)']], value: inputs.seller_residency});
+  const residency = field('seller_residency', 'Seller residency', {options: sellerResidencies, value: inputs.seller_residency});
   const advanced = el('details', {class: 'form-block', open: draft.advanced}, el('summary', {}, 'Financing, carry and tax assumptions'),
     el('div', {class: 'form-grid'}, modelFields(financeFields, inputs), el('label', {class: 'checkbox'}, authority, 'Apply UP authority surcharge')));
   advanced.addEventListener('toggle', () => { draft.advanced = advanced.open; });
   const form = el('form', {}, el('div', {class: 'form-grid'}, city, modelFields(coreFields, inputs),
-    field('buyer_profile', 'Buyer profile', {options: [['male', 'Male'], ['female', 'Female sole owner'], ['joint', 'Joint'], ['corporate', 'Corporate']], value: inputs.buyer_profile}),
-    field('construction_status', 'Construction status', {options: [['ready_oc_received', 'Ready · OC received'], ['under_construction', 'Under construction']], value: inputs.construction_status}), residency),
+    field('buyer_profile', 'Buyer profile', {options: buyerProfiles, value: inputs.buyer_profile}),
+    field('construction_status', 'Construction status', {options: constructionStatuses, value: inputs.construction_status}), residency),
     advanced, el('div', {class: 'actions form-actions'}, button('Calculate returns', null, {primary: true, glyph: 'calculator', submit: true})));
   function read(values) {
     const terms = {...valuesOf(values, [...coreFields, ...financeFields]), city: values.get('city'),
@@ -389,29 +575,39 @@ function renderUnderwriting() {
     draft.inputs = read(new FormData(form));
     if (draft.dealId && state.deals.find(deal => deal.id === draft.dealId)?.market.city !== draft.inputs.city) {
       draft.dealId = null;
+      draft.dealRevision = null;
       loadSelect.querySelector('select').value = '';
     }
   });
   const update = () => {
     results.replaceChildren(draft.result ? underwritingOutputs(draft) : empty('Enter assumptions and calculate to view returns, tax and financing.'));
-    scenarios.replaceChildren(state.scenarios.length ? table(['Scenario', 'Tax regime', numberCol('Post-tax profit'), 'Action'],
-      state.scenarios.map(scenario => [scenario.name, scenario.result.capital_gains_regime, inr(scenario.result.post_tax_net_profit),
+    scenarios.replaceChildren(state.scenarios.length ? table(['Scenario', 'Snapshot status', 'Tax regime', numberCol('Post-tax profit'), 'Action'],
+      state.scenarios.map(scenario => [scenario.name, scenarioStatus(scenario.comparison), scenario.result.capital_gains_regime, inr(scenario.result.post_tax_net_profit),
         button('Load', () => reloadScenario(scenario), {small: true})]), 'Saved scenarios') : empty('No scenarios saved.'));
     icons();
   };
   function reloadScenario(scenario) {
-    setUnderwriting(scenario.inputs, scenario.deal_id);
-    Object.assign(state.under, {result: scenario.result, resultInputs: scenario.inputs, resultDealId: scenario.deal_id});
+    const sourceRevision = scenario.comparison?.saved_deal_revision ?? null;
+    setUnderwriting(scenario.inputs, scenario.deal_id, sourceRevision);
+    Object.assign(state.under, {result: scenario.result, resultInputs: scenario.inputs, resultDealId: scenario.deal_id,
+      resultDealRevision: sourceRevision, loadedScenario: scenario.comparison});
     renderCurrent();
     notify('Scenario loaded. Calculate to refresh sensitivity.');
   }
   runForm(form, async values => {
     const terms = read(values);
-    const resultDealId = draft.dealId;
+    const detach = draft.loadedScenario?.deal_status === 'archived';
+    const resultDealId = detach ? null : draft.dealId;
+    const resultDealRevision = resultDealId ? draft.dealRevision : null;
     const options = {method: 'POST', body: terms};
     const [result, sensitivity] = await Promise.all([api('underwriting/calculate', options), api('underwriting/sensitivity', options)]);
     if (state.under !== draft) return;
-    Object.assign(draft, {result, sensitivity, resultInputs: terms, resultDealId});
+    if (detach) {
+      draft.dealId = null;
+      draft.dealRevision = null;
+      loadSelect.querySelector('select').value = '';
+    }
+    Object.assign(draft, {result, sensitivity, resultInputs: terms, resultDealId, resultDealRevision, loadedScenario: null});
     update();
     notify('Underwriting calculated.');
   });
@@ -430,11 +626,17 @@ function underwritingOutputs(draft) {
   const cf = result.cash_flows.map((value, month) => [month, inr(value)]);
   const cliff = result.ltcg_cliff;
   return el('div', {},
+    el('p', {class: 'notice'}, result.planning_notice ?? 'Saved planning assumptions. Review transaction-specific taxes and evidence before relying on them.'),
+    draft.loadedScenario && el('p', {class: 'notice'}, `${scenarioStatus(draft.loadedScenario)}. Showing the saved calculation.`),
     el('div', {class: 'grid metrics'},
       metric('Annualized equity IRR', pct(result.annualized_equity_irr), 'Monthly cash-flow model', 'chart-no-axes-combined'),
       metric('Post-tax net profit', inr(result.post_tax_net_profit), 'After economic carry', 'indian-rupee'),
       metric('Capital gains tax', inr(result.capital_gains_tax), `${result.capital_gains_regime} · ${pct(result.capital_gains_tax_rate)}`, 'receipt'),
       metric('Starting equity', inr(result.purchase_equity), `${multiple(result.equity_multiple)} equity multiple`, 'wallet')),
+    result.downside && panel('5% lower exit', `Modeled exit of ${inr(result.downside.exit_price)}`, rows([
+      ['Post-tax net profit', inr(result.downside.post_tax_net_profit)], ['Margin on acquisition cost', pct(result.downside.net_margin)],
+      ['Capital gains tax', inr(result.downside.capital_gains_tax)], ['Annualized equity IRR', pct(result.downside.annualized_equity_irr)],
+    ])),
     cliff && el('p', {class: 'notice'}, el('strong', {}, cliff.label), ` · Profit change at month 24: ${inr(cliff.post_tax_profit_change)}. Tax savings: ${inr(cliff.tax_savings)} over ${cliff.extra_months} additional months.`),
     result.warnings.map(warning => el('p', {class: 'notice'}, warning)),
     el('div', {class: 'grid equal two'},
@@ -456,14 +658,16 @@ function underwritingOutputs(draft) {
       ])), panel('Lease rental discounting', 'Indicative loan sized by collateral and scheduled debt coverage', rows([
         ['Monthly net operating income', inr(lrd.monthly_net_operating_income)], ['Gross rental yield', pct(lrd.gross_rental_yield)],
         ['Net rental yield', pct(lrd.net_rental_yield)], ['Collateral limit', inr(lrd.ltv_limit)], ['Income limit', inr(lrd.dscr_limit)],
-        ['Indicative LRD proceeds', inr(lrd.indicative_lrd_proceeds)], ['Monthly debt service', inr(lrd.monthly_lrd_debt_service)],
+        ['Indicative LRD proceeds', inr(lrd.indicative_lrd_proceeds)], ['Monthly DSCR payment cap', inr(lrd.monthly_dscr_payment_limit)],
+        ['Monthly debt service', inr(lrd.monthly_lrd_debt_service)],
         ['Debt service coverage', multiple(lrd.dscr)], ['Annual cash after debt', inr(lrd.annual_cash_after_debt_service)],
         ['Yield on equity after LRD', pct(lrd.yield_on_equity_after_lrd)],
       ])))),
     panel('Monthly equity cash flows', `Interest carry ${inr(result.total_interest_carry)} · Loan payoff ${inr(result.loan_principal)} · Net monthly carry ${inr(result.monthly_net_cash_flow)}`,
       el('div', {class: 'cashflow-list'}, table(['Month', numberCol('Net equity cash flow')], cf, 'Monthly equity cash flow'))),
     draft.sensitivity && sensitivityPanel(draft.sensitivity),
-    el('div', {class: 'actions'}, button('Save scenario', () => saveScenario(draft), {primary: true, glyph: 'bookmark'}),
+    el('div', {class: 'actions'}, draft.loadedScenario?.deal_status !== 'archived' &&
+      button('Save scenario', () => saveScenario(draft), {primary: true, glyph: 'bookmark'}),
       button('Print underwriting', () => window.print(), {glyph: 'printer'})));
 }
 function sensitivityPanel(data) {
@@ -482,7 +686,7 @@ function saveScenario(draft) {
     el('div', {class: 'form-actions'}, button('Save', null, {primary: true, submit: true})));
   runForm(form, async values => {
     await api('underwriting/scenarios', {method: 'POST', body: {name: values.get('name'),
-      deal_id: draft.resultInputs ? draft.resultDealId : draft.dealId, inputs: draft.resultInputs ?? draft.inputs}});
+      deal_id: draft.resultDealId, deal_revision: draft.resultDealRevision, inputs: draft.resultInputs}});
     dialog.close();
     notify('Scenario saved.');
     refresh();
@@ -518,8 +722,9 @@ function pipelineDialog(item = null, preselected = null) {
     ? [...state.deals, preselected] : state.deals;
   const dealSelection = item ? el('p', {class: 'muted'}, item.deal_name) : field('deal', 'Deal', {required: true,
     options: dealChoices.map(deal => [deal.id, `${deal.name} · ${deal.market.city}`]), value: preselected?.id});
+  const stageChoices = item?.stage === 'Closed' ? ['Closed'] : item?.stage === 'Closing' ? stages : stages.slice(0, -1);
   const form = el('form', {}, dealSelection, el('div', {class: 'grid form-actions'},
-    field('stage', 'Stage', {options: stages.map(stage => [stage, stage]), value: item?.stage ?? stages[0]}),
+    field('stage', 'Stage', {options: stageChoices.map(stage => [stage, stage]), value: item?.stage ?? stages[0]}),
     field('owner', 'Owner or team', {type: 'text', required: true, maxlength: 100, value: item?.owner}),
     field('next_action', 'Next action', {type: 'textarea', required: true, maxlength: 280, rows: 3, value: item?.next_action})),
   el('div', {class: 'form-actions'}, button(item ? 'Update item' : 'Add to pipeline', null, {primary: true, submit: true})));
@@ -540,7 +745,8 @@ function renderPipeline() {
   function renderPartners() {
     const partners = state.partners.filter(partner => !state.partnerCategory || partner.category === state.partnerCategory);
     partnerList.replaceChildren(partners.length ? el('div', {class: 'grid partner-grid'}, partners.map(partner =>
-      el('article', {class: 'partner'}, el('h3', {}, partner.name), el('p', {class: 'subtle'}, `${partner.city} · ${partner.category}`), el('p', {}, partner.specialty))))
+      el('article', {class: 'partner'}, el('h3', {}, partner.name), el('p', {class: 'subtle'}, `${partner.city} · ${partner.category}`),
+        el('p', {}, partner.specialty), el('p', {class: 'subtle'}, 'Sample listing · capacity unverified'))))
       : empty('No partners match this category.'));
   }
   main.append(heading('Deal room', 'Track execution from screening through closing.',
@@ -550,7 +756,7 @@ function renderPipeline() {
       return el('section', {class: 'stage'}, el('h2', {}, stage, pill(deals.length)), deals.length
         ? deals.map(item => el('article', {class: 'pipeline-card'}, el('h3', {}, linkToDeal({...item, id: item.deal_id})),
           el('span', {class: 'subtle'}, `${item.city} · ${item.owner}`), el('p', {}, item.next_action),
-          button('Edit item', () => pipelineDialog(item), {small: true}))) : el('p', {class: 'subtle'}, 'No deals at this stage.'));
+          item.deal_archived ? pill('Archived deal', 'warn') : button('Edit item', () => pipelineDialog(item), {small: true}))) : el('p', {class: 'subtle'}, 'No deals at this stage.'));
     })),
     panel('Execution partners', 'Sample directory covering financing, valuations, legal and transaction execution',
       el('div', {class: 'filters'}, filterSelect('Partner category', [['', 'All categories'], ...['Legal', 'Valuation', 'Financing', 'Execution'].map(value => [value, value])],
@@ -603,11 +809,20 @@ function renderEconomics() {
 }
 
 function clearCharts() { charts.splice(0).forEach(instance => instance.destroy()); }
-const views = {deals: renderDeals, underwriting: renderUnderwriting, matches: renderMatches, pipeline: renderPipeline, economics: renderEconomics};
+function renderPilotWorkspace() {
+  main.append(renderPilot(state.pilot, {el, button, metric, inr, pct, qty, empty, showDeal, filterSelect, icon, icons,
+    storeViewPreferences,
+    addDeal: () => newDeal({pilot: true}),
+    loadDeal: id => api(`deals/${id}`).then(loadDealUnderwriting, error => presentDialog('Underwriting', empty(error.message, 'alert'))),
+  }));
+}
+const views = {pilot: renderPilotWorkspace, deals: renderDeals, underwriting: renderUnderwriting,
+  matches: renderMatches, pipeline: renderPipeline, economics: renderEconomics};
 function renderCurrent() {
   clearCharts();
   main.replaceChildren();
   views[state.route]();
+  main.dataset.renderedRoute = state.route;
   icons();
 }
 async function refresh({focus = false} = {}) {
@@ -617,6 +832,7 @@ async function refresh({focus = false} = {}) {
   const {signal} = controller;
   const route = state.route;
   if (!main.firstChild || focus) {
+    delete main.dataset.renderedRoute;
     clearCharts();
     main.replaceChildren(heading(routes[route]), empty('Loading workspace…'));
     if (focus) main.focus();
@@ -624,7 +840,8 @@ async function refresh({focus = false} = {}) {
   main.setAttribute('aria-busy', 'true');
   try {
     const marketRequest = route === 'economics' ? Promise.resolve([]) : allItems('micromarkets', signal);
-    const dealRequest = ['deals', 'underwriting', 'pipeline'].includes(route) ? allItems('deals', signal) : Promise.resolve([]);
+    const dealRequest = route === 'deals' ? allItems('deals?include_archived=true', signal)
+      : ['underwriting', 'pipeline'].includes(route) ? allItems('deals', signal) : Promise.resolve([]);
     const requests = [
       marketRequest, dealRequest,
       route === 'underwriting' ? allItems('underwriting/scenarios', signal) : Promise.resolve([]),
@@ -632,16 +849,24 @@ async function refresh({focus = false} = {}) {
       route === 'pipeline' ? allItems('pipeline', signal) : Promise.resolve([]),
       route === 'pipeline' ? allItems('partners', signal) : Promise.resolve([]),
       route === 'economics' && !state.economics.result ? api('economics/simulate', {signal}) : Promise.resolve(null),
+      route === 'pilot' ? allItems('pilot', signal, 'offset') : Promise.resolve([]),
     ];
-    const [markets, deals, scenarios, matches, pipeline, partners, economics] = await Promise.all(requests);
+    const [markets, deals, scenarios, matches, pipeline, partners, economics, pilotItems] = await Promise.all(requests);
     if (current !== revision) return;
     Object.assign(state, {markets, deals, scenarios, matches, pipeline, partners});
+    if (route === 'pilot') state.pilot.items = pilotItems;
     if (economics) state.economics.result = economics;
+    const retryFocused = document.activeElement?.closest('.refresh-error');
     renderCurrent();
+    if (retryFocused) main.focus();
   } catch (error) {
     if (current !== revision || error.name === 'AbortError') return;
-    clearCharts();
-    main.replaceChildren(heading(routes[route]), empty(error.message, 'alert'), el('div', {class: 'form-actions'}, button('Retry', () => refresh())));
+    const retry = button('Retry', () => refresh());
+    const banner = el('div', {class: 'refresh-error'}, empty(error.message, 'alert'), retry);
+    main.querySelector('.refresh-error')?.remove();
+    if (main.dataset.renderedRoute === route) main.prepend(banner);
+    else main.replaceChildren(heading(routes[route]), banner);
+    retry.focus();
   } finally {
     if (current === revision) main.removeAttribute('aria-busy');
   }
@@ -649,8 +874,10 @@ async function refresh({focus = false} = {}) {
 function navigate() {
   const candidate = location.hash.slice(1);
   if (candidate === 'main') return;
+  dossierRequest += 1;
   if (dialog.open) dialog.close();
-  state.route = Object.hasOwn(routes, candidate) ? candidate : 'deals';
+  state.route = Object.hasOwn(routes, candidate) ? candidate : 'pilot';
+  if (!Object.hasOwn(routes, candidate)) history.replaceState(null, '', '#pilot');
   document.querySelector('#breadcrumb').textContent = routes[state.route];
   document.title = `${routes[state.route]} | FlipPro India`;
   for (const item of document.querySelectorAll('[data-route]')) {
@@ -661,9 +888,12 @@ function navigate() {
 }
 document.querySelector('#units').addEventListener('change', event => {
   state.unit = event.target.value;
-  if (!main.hasAttribute('aria-busy') && !main.querySelector('[role="alert"]')) renderCurrent();
+  storeViewPreferences();
+  if (main.dataset.renderedRoute && !main.hasAttribute('aria-busy') && !main.querySelector('.refresh-error')) renderCurrent();
 });
 document.querySelector('.skip').addEventListener('click', event => { event.preventDefault(); main.focus(); });
 window.addEventListener('hashchange', navigate);
+readViewPreferences();
+document.querySelector('#units').value = state.unit;
 icons();
 navigate();

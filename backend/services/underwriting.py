@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from math import exp, isfinite, log1p
 
 from backend.schemas import Buyer, City, Construction, Residency, UnderwritingInput
@@ -7,7 +7,9 @@ D = Decimal
 ZERO = D(0)
 ONE = D(1)
 LAKH = D(100_000)
-MODEL_VERSION = 'flippro-brief-2026.1'
+MODEL_VERSION = 'flippro-brief-2026.2'
+STRESS_CHANGE = D('.05')
+PLANNING_NOTICE = 'Planning assumptions. Confirm applicable taxes, fees, title and evidence for the specific transaction.'
 
 # Rates are the brief's planning assumptions, with city explicitly resolved.
 # Columns are male, female, joint, corporate, and registration (percent).
@@ -138,8 +140,10 @@ def lrd(inputs, purchase_cost):
     interest = inputs.lrd_interest_rate / 12
     months = inputs.lrd_tenor_months
     payment_factor = interest / (ONE - (ONE + interest) ** -months) if interest else ONE / months
-    collateral_limit = money(inputs.agreement_price * inputs.lrd_ltv_pct)
-    income_limit = money(max(ZERO, noi) / inputs.lrd_min_dscr / payment_factor)
+    collateral_limit = (inputs.agreement_price * inputs.lrd_ltv_pct).quantize(D('.01'), rounding=ROUND_DOWN)
+    payment_limit = (max(ZERO, noi) / inputs.lrd_min_dscr).quantize(D('.01'), rounding=ROUND_DOWN)
+    income_principal = payment_limit / payment_factor if interest else payment_limit * months
+    income_limit = income_principal.quantize(D('.01'), rounding=ROUND_DOWN)
     proceeds = min(collateral_limit, income_limit)
     debt_service = money(proceeds * payment_factor)
     return {
@@ -147,7 +151,8 @@ def lrd(inputs, purchase_cost):
         'annual_net_operating_income': noi * 12,
         'gross_rental_yield': ratio(inputs.monthly_rent * 12, inputs.agreement_price),
         'net_rental_yield': ratio(noi * 12, purchase_cost),
-        'ltv_limit': collateral_limit, 'dscr_limit': income_limit, 'indicative_lrd_proceeds': proceeds,
+        'ltv_limit': collateral_limit, 'dscr_limit': income_limit, 'monthly_dscr_payment_limit': payment_limit,
+        'indicative_lrd_proceeds': proceeds,
         'monthly_lrd_debt_service': debt_service, 'dscr': ratio(noi, debt_service),
         'annual_cash_after_debt_service': (noi - debt_service) * 12,
         'yield_on_equity_after_lrd': ratio((noi - debt_service) * 12, purchase_cost - proceeds),
@@ -205,7 +210,8 @@ def calculate(inputs: UnderwritingInput, *, include_cliff=True):
         reference_tds = money(duty['assessable_value'] * D('.01')) if duty['assessable_value'] >= 50 * LAKH else ZERO
 
     result = {
-        'model_version': MODEL_VERSION, 'duties': duty, 'gst': gst, 'builder_transfer_fee': transfer_fee,
+        'model_version': MODEL_VERSION, 'planning_notice': PLANNING_NOTICE,
+        'duties': duty, 'gst': gst, 'builder_transfer_fee': transfer_fee,
         'buy_brokerage': buy_fee, 'sell_brokerage': sell_fee, 'renovation_cost': inputs.capital_renovation_cost,
         'purchase_cost': purchase_cost, 'purchase_equity': initial_equity, 'loan_principal': loan,
         'monthly_interest': interest, 'total_interest_carry': interest * carry_months,
@@ -233,6 +239,25 @@ def calculate(inputs: UnderwritingInput, *, include_cliff=True):
     return result
 
 
+def reprice_exit(inputs, change, *, months=None):
+    sale = max(D('.01'), money(inputs.exit_price * (ONE + change)))
+    terms = inputs.model_copy(update={'exit_price': sale, 'holding_months': months or inputs.holding_months})
+    return sale, calculate(terms, include_cliff=False)
+
+
+def downside_case(inputs, purchase_cost):
+    sale, result = reprice_exit(inputs, -STRESS_CHANGE)
+    profit = result['post_tax_net_profit']
+    return {'exit_price': sale, 'exit_reduction': STRESS_CHANGE, 'post_tax_net_profit': profit,
+            'net_margin': ratio(profit, purchase_cost), 'capital_gains_tax': result['capital_gains_tax'],
+            'annualized_equity_irr': result['annualized_equity_irr']}
+
+
+def calculate_with_downside(inputs):
+    base = calculate(inputs)
+    return {**base, 'downside': downside_case(inputs, base['purchase_cost'])}
+
+
 def sensitivity(inputs: UnderwritingInput):
     exit_changes = [D('-.10'), D('-.05'), ZERO, D('.05'), D('.10')]
     offsets = [-6, -3, 0, 3, 6]
@@ -244,8 +269,7 @@ def sensitivity(inputs: UnderwritingInput):
             if not 1 <= months <= 120:
                 cases.append(None)
                 continue
-            sale = max(D('.01'), money(inputs.exit_price * (ONE + change)))
-            result = calculate(inputs.model_copy(update={'holding_months': months, 'exit_price': sale}), include_cliff=False)
+            sale, result = reprice_exit(inputs, change, months=months)
             cases.append({'exit_price': sale, 'annualized_equity_irr': result['annualized_equity_irr'],
                           'post_tax_net_profit': result['post_tax_net_profit'], 'capital_gains_regime': result['capital_gains_regime']})
         rows.append({'holding_months': months, 'month_offset': offset, 'cases': cases})

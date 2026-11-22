@@ -18,7 +18,7 @@ def setup_database(database_url):
         options['connect_args'] = {'check_same_thread': False, 'timeout': 15}
         if url.database in (None, '', ':memory:'):
             options['poolclass'] = StaticPool
-    engine = create_engine(url, **options)
+    engine = create_engine(url, hide_parameters=True, **options)
     if url.get_backend_name() == 'sqlite':
         @event.listens_for(engine, 'connect')
         def enable_foreign_keys(connection, _):

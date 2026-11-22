@@ -1,8 +1,9 @@
 from enum import StrEnum
 from decimal import Decimal
 from typing import Annotated
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StrictInt, model_validator
 
 
 class City(StrEnum):
@@ -125,6 +126,36 @@ class CompCreate(Input):
     months_ago: Annotated[StrictInt, Field(ge=0, le=120)]
 
 
+class CompChange(CompCreate):
+    id: Annotated[StrictInt, Field(gt=0)] | None = None
+
+
+PILOT_CITIES = (City.delhi, City.gurugram)
+
+
+def public_reference_url(url):
+    if not url:
+        return False
+    try:
+        parts = urlsplit(str(url))
+        return (parts.scheme in {'https', 'http'} and bool(parts.hostname)
+                and parts.username is None and parts.password is None and not (parts.query or parts.fragment))
+    except ValueError:
+        return False
+
+
+class PilotEvidence(Input):
+    thesis: Annotated[str, Field(min_length=1, max_length=400)]
+    diligence: Annotated[str, Field(min_length=1, max_length=300)]
+    source_url: HttpUrl | None = None
+
+    @model_validator(mode='after')
+    def check_source(self):
+        if self.source_url and not public_reference_url(self.source_url):
+            raise ValueError('Use a public source URL without credentials, query parameters, or a fragment.')
+        return self
+
+
 class DealCreate(Input):
     name: Label
     micromarket_id: Annotated[StrictInt, Field(gt=0)]
@@ -132,11 +163,35 @@ class DealCreate(Input):
     terms: UnderwritingInput
     rera_number: Annotated[str, Field(min_length=3, max_length=64, pattern=r'^[A-Za-z0-9/-]+$')] | None = None
     comps: Annotated[list[CompCreate], Field(max_length=20)] = Field(default_factory=list)
+    pilot_evidence: PilotEvidence | None = None
+
+    @model_validator(mode='after')
+    def check_pilot_city(self):
+        if self.pilot_evidence and self.terms.city not in PILOT_CITIES:
+            raise ValueError('Pilot evidence is supported in Delhi and Gurugram.')
+        return self
+
+
+class DealUpdate(Input):
+    revision: Annotated[StrictInt, Field(ge=1)]
+    name: Label | None = None
+    terms: UnderwritingInput | None = None
+    comps: Annotated[list[CompChange], Field(max_length=20)] | None = None
+
+    @model_validator(mode='after')
+    def check_changes(self):
+        if self.name is None and self.terms is None and not self.comps:
+            raise ValueError('Supply a name, underwriting terms, or comparable changes.')
+        ids = [item.id for item in self.comps or [] if item.id is not None]
+        if len(ids) != len(set(ids)):
+            raise ValueError('A comparable may be updated only once per request.')
+        return self
 
 
 class ScenarioCreate(Input):
     name: Label
     deal_id: Annotated[StrictInt, Field(gt=0)] | None = None
+    deal_revision: Annotated[StrictInt, Field(gt=0)] | None = None
     inputs: UnderwritingInput
 
 

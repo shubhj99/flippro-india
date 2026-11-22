@@ -29,7 +29,7 @@ def test_frontend_and_openapi(client):
     response = client.get('/')
     assert response.status_code == 200 and '<title>FlipPro India' in response.text
     assert "default-src 'self'" in response.headers['content-security-policy']
-    for path in ['/assets/app.js', '/assets/styles.css', '/assets/vendor/tailwind.css',
+    for path in ['/assets/app.js', '/assets/styles.css', '/assets/pilot.js', '/assets/pilot.css', '/assets/vendor/tailwind.css',
                  '/assets/vendor/chart.umd.min.js', '/assets/vendor/lucide.min.js']:
         asset = client.get(path)
         assert asset.status_code == 200 and asset.content
@@ -38,8 +38,9 @@ def test_frontend_and_openapi(client):
 
 def test_seed_inventory_and_filters(client):
     all_deals = client.get('/api/deals').json()
-    assert len(all_deals['items']) == 18 and all_deals['next_after'] is None
-    assert sum(deal['comp_count'] for deal in all_deals['items']) == 54
+    original = [deal for deal in all_deals['items'] if deal['source'] == 'sample']
+    assert len(original) == 18 and all_deals['next_after'] is None
+    assert sum(deal['comp_count'] for deal in original) == 54
     assert len({deal['market']['city'] for deal in all_deals['items']}) == 16
     assert {deal['market']['tier'] for deal in all_deals['items']} == {1, 2}
     pune = client.get('/api/deals', params={'city': 'Pune', 'asset_type': 'commercial'}).json()['items']
@@ -98,7 +99,8 @@ def test_investor_personas_and_micromarkets(client):
         first_ids.append(rows['items'][0]['deal']['id'])
     assert len(set(first_ids)) >= 2
     delhi = client.get('/api/micromarkets', params={'city': 'Delhi'}).json()['items']
-    assert [(market['name'], market['city']) for market in delhi] == [('Dwarka', 'Delhi')]
+    assert {market['name'] for market in delhi} == {'Dwarka', 'Dwarka Sector 14', 'Vasant Kunj', 'Karkardooma'}
+    assert all(market['city'] == 'Delhi' for market in delhi)
     by_city = client.get('/api/matches', params={'city': 'Bengaluru'}).json()['items']
     assert len(by_city) == 2 and all(item['deal']['market']['city'] == 'Bengaluru' for item in by_city)
     assert client.get('/api/matches', params={'persona': 'other'}).status_code == 422
@@ -168,7 +170,9 @@ def test_persistence_and_idempotent_seeding(tmp_path):
     with TestClient(create_app(url), base_url=BASE_URL) as client:
         assert client.post('/api/deals', json=create_payload()).status_code == 201
     with TestClient(create_app(url), base_url=BASE_URL) as client:
-        assert len(client.get('/api/deals').json()['items']) == 19
+        rows = client.get('/api/deals').json()['items']
+        assert len([row for row in rows if row['source'] != 'pilot']) == 19
+        assert len([row for row in rows if row['source'] == 'pilot']) == 6
         assert len(client.get('/api/pipeline').json()['items']) == 6
 
 
